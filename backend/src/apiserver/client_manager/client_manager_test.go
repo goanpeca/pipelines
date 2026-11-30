@@ -337,10 +337,11 @@ func TestBuildCreateBucketInput_DefaultRegion(t *testing.T) {
 }
 
 type fakeS3HTTPServer struct {
-	t       *testing.T
-	server  *httptest.Server
-	buckets map[string]bool
-	log     []string
+	t          *testing.T
+	server     *httptest.Server
+	buckets    map[string]bool
+	log        []string
+	userAgents []string
 }
 
 func newFakeS3HTTPServer(t *testing.T) *fakeS3HTTPServer {
@@ -358,6 +359,7 @@ func (f *fakeS3HTTPServer) endpoint() string {
 }
 
 func (f *fakeS3HTTPServer) handle(w http.ResponseWriter, r *http.Request) {
+	f.userAgents = append(f.userAgents, r.Header.Get("User-Agent"))
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	if len(parts) == 0 || parts[0] == "" {
 		http.Error(w, "missing bucket", http.StatusBadRequest)
@@ -434,6 +436,69 @@ func TestEnsureBucketExists_IntegrationBucketAlreadyExists(t *testing.T) {
 	log := server.requestLog()
 	require.Len(t, log, 1)
 	assert.Equal(t, "HEAD:existing-bucket", log[0])
+}
+
+func headBucketUserAgent(t *testing.T, appendUserAgent bool) string {
+	t.Helper()
+	server := newFakeS3HTTPServer(t)
+	server.setBucket("user-agent-bucket")
+	cfg := &blobStorageConfig{
+		bucketName:      "user-agent-bucket",
+		endpoint:        server.endpoint(),
+		region:          "us-east-1",
+		accessKey:       "key",
+		secretKey:       "secret",
+		appendUserAgent: appendUserAgent,
+	}
+
+	require.NoError(t, ensureBucketExists(context.Background(), cfg))
+	require.Len(t, server.userAgents, 1)
+	return server.userAgents[0]
+}
+
+func TestNewS3BucketClient_UserAgentUnchangedByDefault(t *testing.T) {
+	setConfig(t, map[string]interface{}{"TAG_NAME": "2.99.0"})
+
+	userAgent := headBucketUserAgent(t, false)
+	assert.Contains(t, userAgent, "aws-sdk-go-v2/")
+	assert.NotContains(t, userAgent, "kubeflow-pipelines/")
+}
+
+func TestNewS3BucketClient_AppendsUserAgentWhenEnabled(t *testing.T) {
+	setConfig(t, map[string]interface{}{"TAG_NAME": "2.99.0"})
+
+	userAgent := headBucketUserAgent(t, true)
+	assert.Contains(t, userAgent, "aws-sdk-go-v2/")
+	assert.Contains(t, userAgent, "kubeflow-pipelines/2.99.0")
+}
+
+func TestNewS3BucketClient_AppendsUnknownWithoutTagName(t *testing.T) {
+	setConfig(t, map[string]interface{}{"TAG_NAME": nil})
+
+	assert.Contains(t, headBucketUserAgent(t, true), "kubeflow-pipelines/unknown")
+}
+
+func TestBuildConfigFromEnvVars_AppendUserAgent(t *testing.T) {
+	required := map[string]interface{}{
+		"ObjectStoreConfig.BucketName": "bucket",
+		"ObjectStoreConfig.Host":       "s3.example-region.example.com",
+	}
+
+	t.Run("defaults to off", func(t *testing.T) {
+		setConfig(t, required)
+		setConfig(t, map[string]interface{}{"ObjectStoreConfig.AppendUserAgent": nil})
+		cfg, err := buildConfigFromEnvVars()
+		require.NoError(t, err)
+		assert.False(t, cfg.appendUserAgent)
+	})
+
+	t.Run("enabled", func(t *testing.T) {
+		setConfig(t, required)
+		setConfig(t, map[string]interface{}{"ObjectStoreConfig.AppendUserAgent": "true"})
+		cfg, err := buildConfigFromEnvVars()
+		require.NoError(t, err)
+		assert.True(t, cfg.appendUserAgent)
+	})
 }
 
 func TestLoadAWSConfig_EmptyCredentials(t *testing.T) {

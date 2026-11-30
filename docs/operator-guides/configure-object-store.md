@@ -95,6 +95,10 @@ To utilize AWS IRSA for KFP API Server, you will need to omit any Static credent
 
 Next, ensure the appropriate IAM roles associated with the Kubernetes Service Account `ml-pipeline` in the KFP namespace. This is highly dependent on your platform provider, for example for EKS see the [IRSA docs].
 
+**User agent tagging (optional)**
+
+Set `OBJECTSTORECONFIG_APPENDUSERAGENT` to `"true"` on the KFP API Server deployment to append `kubeflow-pipelines/<TAG_NAME>` to the user agent of the API Server's S3 requests, so object store operators can attribute that traffic to Kubeflow Pipelines. `<TAG_NAME>` is the release tag set in the API Server image through the `TAG_NAME` environment variable, or `unknown` when it is unset. The default is `false`, which leaves the user agent unchanged.
+
 ## KFP Launcher
 
 The KFP launcher uses the object store to store KFP Input and Output Artifacts.

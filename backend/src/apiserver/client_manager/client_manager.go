@@ -26,6 +26,7 @@ import (
 	"time"
 
 	awsv2 "github.com/aws/aws-sdk-go-v2/aws"
+	awsv2middleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
 	awsv2cfg "github.com/aws/aws-sdk-go-v2/config"
 	awsv2creds "github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -1471,12 +1472,13 @@ func initBlobObjectStore(ctx context.Context, initConnectionTimeout time.Duratio
 
 // blobStorageConfig holds the bucket configuration and credentials
 type blobStorageConfig struct {
-	bucketName string
-	endpoint   string
-	secure     bool
-	region     string
-	accessKey  string
-	secretKey  string
+	bucketName      string
+	endpoint        string
+	secure          bool
+	region          string
+	accessKey       string
+	secretKey       string
+	appendUserAgent bool
 }
 
 type s3BucketAPI interface {
@@ -1505,6 +1507,7 @@ func buildConfigFromEnvVars() (*blobStorageConfig, error) {
 	region := common.GetStringConfigWithDefault("ObjectStoreConfig.Region", "")
 	accessKey := common.GetStringConfigWithDefault("ObjectStoreConfig.AccessKey", "")
 	secretKey := common.GetStringConfigWithDefault("ObjectStoreConfig.SecretAccessKey", "")
+	appendUserAgent := common.GetBoolConfigWithDefault("ObjectStoreConfig.AppendUserAgent", false)
 
 	err := validateRequiredConfig(bucketName, host, accessKey, secretKey)
 	if err != nil {
@@ -1519,12 +1522,13 @@ func buildConfigFromEnvVars() (*blobStorageConfig, error) {
 	}
 
 	return &blobStorageConfig{
-		bucketName: bucketName,
-		endpoint:   endpoint,
-		secure:     secure,
-		region:     region,
-		accessKey:  accessKey,
-		secretKey:  secretKey,
+		bucketName:      bucketName,
+		endpoint:        endpoint,
+		secure:          secure,
+		region:          region,
+		accessKey:       accessKey,
+		secretKey:       secretKey,
+		appendUserAgent: appendUserAgent,
 	}, nil
 }
 
@@ -1551,6 +1555,10 @@ func newS3BucketClient(ctx context.Context, config *blobStorageConfig) (*s3.Clie
 	s3Client := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
 		o.BaseEndpoint = awsv2.String(endpointWithProtocol)
 		o.UsePathStyle = true
+		if config.appendUserAgent {
+			o.APIOptions = append(o.APIOptions, awsv2middleware.AddUserAgentKeyValue(
+				"kubeflow-pipelines", common.GetStringConfigWithDefault("TAG_NAME", "unknown")))
+		}
 	})
 
 	return s3Client, nil
