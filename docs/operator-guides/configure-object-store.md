@@ -7,6 +7,8 @@ In Kubeflow Pipelines (KFP), there are two components that utilize Object store:
 * KFP API Server
 * KFP Launcher (aka KFP executor)
 
+The KFP manifests also enable Argo Workflows log archiving, so the Argo workflow controller writes pod logs to the object store as well. If you change the object store, update it too, see [Argo Workflows log archive].
+
 The default object store that is shipped as part of the Kubeflow Community Distribution is SeaweedFS. However, you can configure a different object store provider with your KFP deployment.
 
 The following diagram provides an simplified overview of how object storage is utilized and configured:
@@ -394,6 +396,39 @@ The `keyPrefix` are matched with the path prescribed in the `PipelineRoot`. For 
 
 If a field is not provided, then the default configuration is utilized. 
 
+## Argo Workflows log archive
+
+The KFP manifests set `archiveLogs: true` in the Argo `workflow-controller-configmap` ConfigMap in the KFP namespace, and point its `artifactRepository.s3` block at the default SeaweedFS service, with credentials from the `mlpipeline-minio-artifact` Secret. When you move KFP to a different S3-compatible object store, update this block as well, otherwise archived pod logs keep going to the in-cluster store, or fail to upload if it has been removed.
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: workflow-controller-configmap
+  namespace: kubeflow
+data:
+  artifactRepository: |
+    archiveLogs: true
+    s3:
+      endpoint: "s3.example-region.example.com"
+      bucket: "your-bucket"
+      region: "example-region"
+      insecure: false
+      keyFormat: "private-artifacts/{{workflow.namespace}}/{{workflow.name}}/{{workflow.creationTimestamp.Y}}/{{workflow.creationTimestamp.m}}/{{workflow.creationTimestamp.d}}/{{pod.name}}"
+      accessKeySecret:
+        name: mlpipeline-minio-artifact
+        key: accesskey
+      secretKeySecret:
+        name: mlpipeline-minio-artifact
+        key: secretkey
+```
+
+`endpoint` is a host with an optional port and no scheme; set `insecure: false` for an HTTPS endpoint. Keep the rest of the ConfigMap, such as the `executor` and `workflowDefaults` keys, unchanged, and restart the `workflow-controller` Deployment after applying it.
+
+The KFP UI reads archived logs from the location recorded in the workflow status, and only contacts trusted object store origins. For an external endpoint, add its origin (for example `https://s3.example-region.example.com`) to `ALLOWED_ARTIFACT_ENDPOINTS` in the `pipeline-install-config` ConfigMap, as described in [Custom artifact-store endpoints].
+
+[Argo Workflows log archive]: #argo-workflows-log-archive
+[Custom artifact-store endpoints]: https://github.com/kubeflow/pipelines/blob/main/manifests/kustomize/README.md#custom-artifact-store-endpoints
 [IRSA docs]: https://docs.aws.amazon.com/emr/latest/EMR-on-EKS-DevelopmentGuide/setting-up-enable-IAM.html
 [SDK PipelineRoot Docs]: ../concepts/pipeline-root.md
 [overrides]: #kfp-launcher-overrides
